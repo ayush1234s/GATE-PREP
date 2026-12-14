@@ -8,7 +8,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   LayoutDashboard, Users, BookOpen, Megaphone,
   ShieldCheck, LogOut, X, ExternalLink, Bell,
-  Menu, GraduationCap,
+  Menu, GraduationCap, Server, MessageSquareText,
 } from 'lucide-react'
 import { useAuth }    from '@/contexts/AuthContext'
 import NetworkIndicator from '@/components/common/NetworkIndicator'
@@ -20,6 +20,8 @@ const ADMIN_NAV = [
   { to: '/admin/users',          icon: Users,           label: 'Users Control'       },
   { to: '/admin/curriculum',     icon: BookOpen,        label: 'Curriculum'          },
   { to: '/admin/notifications',  icon: Megaphone,       label: 'Notification Center' },
+  { to: '/admin/server',         icon: Server,          label: 'Server Status'       },
+  { to: '/admin/concerns',       icon: MessageSquareText, label: 'User Concerns'     },
 ]
 
 // ─── Sidebar nav link ─────────────────────────────────────────────────────────
@@ -214,6 +216,8 @@ const getPageTitle = (pathname) => {
   if (pathname.includes('/users'))         return 'Users Control'
   if (pathname.includes('/curriculum'))    return 'Curriculum Manager'
   if (pathname.includes('/notifications')) return 'Notifications'
+  if (pathname.includes('/server'))        return 'Server Status'
+  if (pathname.includes('/concerns'))      return 'User Concerns'
   return 'Admin Dashboard'
 }
 

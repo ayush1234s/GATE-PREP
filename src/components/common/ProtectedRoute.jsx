@@ -16,7 +16,6 @@ const ProtectedRoute = ({ children }) => {
     return <LoadingSpinner fullScreen label="Checking authentication…" />
   }
 
-  // Disabled user check
   if (isAuthenticated && userProfile?.disabled) {
     logout()
     return <Navigate to="/login" replace />

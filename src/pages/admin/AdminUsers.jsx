@@ -8,12 +8,13 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   Users, Search, UserX, UserCheck, Trash2,
   AlertTriangle, X, CheckCircle2, Mail,
-  RefreshCw, UserPlus, Lock
+  RefreshCw, UserPlus, Lock, CalendarClock
 } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { subscribeToAllUsers, toggleUserDisabled, deleteUserPermanently } from '@/firebase/firestore'
+import { subscribeToAllUsers, setUserDisabled, deleteUserPermanently } from '@/firebase/firestore'
 import { adminCreateUser } from '@/firebase/auth'
 import { formatDate } from '@/utils/helpers'
+import { getTimestampMillis, isAccountDisabled } from '@/utils/accountStatus'
 
 const containerVariants = {
   hidden: { opacity: 0 },
@@ -36,6 +37,10 @@ export default function AdminUsers() {
   const [addUserModalOpen, setAddUserModalOpen] = useState(false)
   const [actionLoading, setActionLoading]     = useState(false)
   const [createLoading, setCreateLoading]     = useState(false)
+  const [disableModalUser, setDisableModalUser] = useState(null)
+  const [disableUntil, setDisableUntil] = useState('')
+  const [disableReason, setDisableReason] = useState('')
+  const [now, setNow] = useState(Date.now())
 
   // New User Form State
   const [newUser, setNewUser] = useState({ name: '', email: '', password: '' })
@@ -55,6 +60,11 @@ export default function AdminUsers() {
     return unsubscribe
   }, [])
 
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30000)
+    return () => window.clearInterval(timer)
+  }, [])
+
   // Filtered users
   const filteredUsers = users.filter(u => {
     if (!search.trim()) return true
@@ -67,14 +77,45 @@ export default function AdminUsers() {
   })
 
   // Handle Toggle Disable
-  const handleToggleDisable = async (user) => {
-    const actionLabel = user.disabled ? 'Enabling' : 'Disabling'
-    const tid = toast.loading(`${actionLabel} user account...`)
+  const handleToggleDisable = async (user, currentlyDisabled) => {
+    if (!currentlyDisabled) {
+      setDisableModalUser(user)
+      setDisableUntil('')
+      setDisableReason('')
+      return
+    }
+
+    const tid = toast.loading('Activating user account...')
     try {
-      await toggleUserDisabled(user.id, !!user.disabled)
-      toast.success(`User account ${user.disabled ? 'enabled' : 'disabled'} successfully!`, { id: tid })
+      await setUserDisabled(user.id, false)
+      toast.success('User account activated successfully.', { id: tid })
     } catch (err) {
       toast.error('Failed to update user status: ' + err.message, { id: tid })
+    }
+  }
+
+  const handleDisableUser = async (event) => {
+    event.preventDefault()
+    if (!disableModalUser) return
+
+    const disabledUntil = disableUntil ? new Date(disableUntil).getTime() : null
+    if (disableUntil && (!Number.isFinite(disabledUntil) || disabledUntil <= Date.now())) {
+      toast.error('Choose an activation date and time in the future.')
+      return
+    }
+
+    setActionLoading(true)
+    const tid = toast.loading(`Deactivating ${disableModalUser.name || 'user'} account...`)
+    try {
+      await setUserDisabled(disableModalUser.id, true, disabledUntil, disableReason)
+      toast.success(disabledUntil
+        ? 'Account deactivated. It will reactivate at the scheduled time.'
+        : 'Account deactivated until an admin activates it.', { id: tid })
+      setDisableModalUser(null)
+    } catch (err) {
+      toast.error('Failed to deactivate user: ' + err.message, { id: tid })
+    } finally {
+      setActionLoading(false)
     }
   }
 
@@ -191,7 +232,8 @@ export default function AdminUsers() {
           {/* Mobile Card List View (< sm) */}
           <div className="block sm:hidden space-y-3">
             {filteredUsers.map((user) => {
-              const isDisabled = !!user.disabled
+              const isDisabled = isAccountDisabled(user, now)
+              const activationTime = getTimestampMillis(user.disabledUntil)
 
               return (
                 <div key={user.id} className="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-3 shadow-md">
@@ -223,7 +265,7 @@ export default function AdminUsers() {
 
                   <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
                     <button
-                      onClick={() => handleToggleDisable(user)}
+                      onClick={() => handleToggleDisable(user, isDisabled)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
                         isDisabled
                           ? 'bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white border border-emerald-800/50'
@@ -231,8 +273,13 @@ export default function AdminUsers() {
                       }`}
                     >
                       {isDisabled ? <UserCheck className="w-3.5 h-3.5" /> : <UserX className="w-3.5 h-3.5" />}
-                      <span>{isDisabled ? 'Enable' : 'Disable'}</span>
+                      <span>{isDisabled ? 'Activate' : 'Deactivate'}</span>
                     </button>
+                    {isDisabled && activationTime && activationTime > now && (
+                      <p className="text-[10px] text-slate-500">
+                        Reactivates {new Date(activationTime).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                      </p>
+                    )}
 
                     <button
                       onClick={() => setDeleteModalUser(user)}
@@ -262,7 +309,7 @@ export default function AdminUsers() {
               <tbody className="divide-y divide-slate-800/60 text-slate-300">
                 {filteredUsers.map((user) => {
                   const joined = user.createdAt ? formatDate(user.createdAt) : '—'
-                  const isDisabled = !!user.disabled
+                  const isDisabled = isAccountDisabled(user, now)
 
                   return (
                     <tr key={user.id} className="hover:bg-slate-800/40 transition-colors">
@@ -305,7 +352,7 @@ export default function AdminUsers() {
                       <td className="py-3.5 px-5 text-right">
                         <div className="flex items-center justify-end gap-2">
                           <button
-                            onClick={() => handleToggleDisable(user)}
+                            onClick={() => handleToggleDisable(user, isDisabled)}
                             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 ${
                               isDisabled
                                 ? 'bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white border border-emerald-800/50'
@@ -313,8 +360,13 @@ export default function AdminUsers() {
                             }`}
                           >
                             {isDisabled ? <UserCheck className="w-3.5 h-3.5" /> : <UserX className="w-3.5 h-3.5" />}
-                            <span>{isDisabled ? 'Enable' : 'Disable'}</span>
+                            <span>{isDisabled ? 'Activate' : 'Deactivate'}</span>
                           </button>
+                          {isDisabled && getTimestampMillis(user.disabledUntil) > now && (
+                            <span className="text-[10px] text-slate-500">
+                              Until {new Date(getTimestampMillis(user.disabledUntil)).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                            </span>
+                          )}
 
                           <button
                             onClick={() => setDeleteModalUser(user)}
@@ -333,6 +385,81 @@ export default function AdminUsers() {
           </div>
         </motion.div>
       )}
+
+      {/* Deactivate User Modal */}
+      <AnimatePresence>
+        {disableModalUser && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-md">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 12 }}
+              className="relative w-full max-w-lg rounded-3xl border border-amber-900/50 bg-slate-900 p-6 shadow-2xl"
+            >
+              <button
+                type="button"
+                onClick={() => setDisableModalUser(null)}
+                className="absolute right-4 top-4 rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-white"
+                aria-label="Close deactivation form"
+              >
+                <X className="h-4 w-4" />
+              </button>
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-amber-800/50 bg-amber-950/60 text-amber-300">
+                  <UserX className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-black text-white">Deactivate account</h2>
+                  <p className="text-xs text-slate-400">{disableModalUser.name} · {disableModalUser.email}</p>
+                </div>
+              </div>
+              <form onSubmit={handleDisableUser} className="mt-6 space-y-4">
+                <label className="block">
+                  <span className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
+                    <CalendarClock className="h-4 w-4 text-amber-300" /> Automatic activation date and time
+                  </span>
+                  <input
+                    type="datetime-local"
+                    value={disableUntil}
+                    onChange={(event) => setDisableUntil(event.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-sm text-white [color-scheme:dark] focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
+                  />
+                  <span className="mt-2 block text-xs leading-5 text-slate-500">
+                    Optional. Leave blank to keep the account deactivated until an admin activates it.
+                  </span>
+                </label>
+                <label className="block">
+                  <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-300">Message shown to the user</span>
+                  <textarea
+                    value={disableReason}
+                    onChange={(event) => setDisableReason(event.target.value)}
+                    maxLength={500}
+                    rows={3}
+                    placeholder="Optional explanation for this account deactivation."
+                    className="w-full resize-y rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-sm leading-6 text-white placeholder:text-slate-600 focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
+                  />
+                </label>
+                <div className="flex justify-end gap-3 border-t border-slate-800 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => setDisableModalUser(null)}
+                    className="rounded-xl px-4 py-2.5 text-sm font-bold text-slate-400 hover:bg-slate-800 hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={actionLoading}
+                    className="rounded-xl bg-amber-600 px-4 py-2.5 text-sm font-extrabold text-white transition hover:bg-amber-500 disabled:opacity-50"
+                  >
+                    {actionLoading ? 'Deactivating…' : 'Deactivate account'}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Delete Confirmation Modal */}
       <AnimatePresence>

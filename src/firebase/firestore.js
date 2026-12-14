@@ -15,6 +15,7 @@ import {
   orderBy,
   onSnapshot,
   serverTimestamp,
+  Timestamp,
   getCountFromServer,
   arrayUnion,
   arrayRemove,
@@ -35,6 +36,48 @@ export const generateStudentId = (uid) => {
   }
   const num = Math.floor(100000 + Math.random() * 900000)
   return `GATE-ECE-${num}`
+}
+
+// ═══════════════════════════════════════════════════════════════
+// SERVER STATUS
+// ═══════════════════════════════════════════════════════════════
+
+export const subscribeToServerStatus = (callback, onError) => {
+  const ref = doc(db, 'systemSettings', 'serverStatus')
+  return onSnapshot(ref, (snap) => {
+    callback(snap.exists() ? snap.data() : {
+      enabled: false,
+      startsAt: null,
+      expectedLiveAt: null,
+      message: '',
+    })
+  }, onError)
+}
+
+export const updateServerStatus = async ({ enabled, startsAt, expectedLiveAt, message }) => {
+  const ref = doc(db, 'systemSettings', 'serverStatus')
+  await setDoc(ref, {
+    enabled,
+    startsAt,
+    expectedLiveAt,
+    message,
+    updatedAt: serverTimestamp(),
+  }, { merge: true })
+}
+
+export const updatePageMaintenance = async (pageKey, { enabled, startsAt, expectedLiveAt, message }) => {
+  const ref = doc(db, 'systemSettings', 'serverStatus')
+  await setDoc(ref, {
+    pages: {
+      [pageKey]: {
+        enabled,
+        startsAt,
+        expectedLiveAt,
+        message,
+        updatedAt: serverTimestamp(),
+      },
+    },
+  }, { merge: true })
 }
 
 /**
@@ -612,9 +655,57 @@ export const subscribeToAllUsers = (callback, onError) => {
 export const toggleUserDisabled = async (uid, currentDisabled) => {
   if (!uid) return
   const userRef = doc(db, 'users', uid)
+  const disabled = !currentDisabled
   await updateDoc(userRef, {
-    disabled: !currentDisabled,
+    disabled,
+    disabledUntil: null,
+    disabledReason: '',
     updatedAt: serverTimestamp(),
+  })
+}
+
+export const setUserDisabled = async (uid, disabled, disabledUntil = null, disabledReason = '') => {
+  if (!uid) throw new Error('A user ID is required to update account access.')
+  if (disabled && disabledUntil !== null &&
+      (!Number.isFinite(disabledUntil) || disabledUntil <= Date.now())) {
+    throw new Error('The reactivation time must be in the future.')
+  }
+  await updateDoc(doc(db, 'users', uid), {
+    disabled,
+    disabledUntil: disabled && disabledUntil !== null ? Timestamp.fromMillis(disabledUntil) : null,
+    disabledReason: disabled ? disabledReason.trim() : '',
+    updatedAt: serverTimestamp(),
+  })
+}
+
+export const submitAccountConcern = async ({ uid, name, email, studentId, message }) => {
+  const cleanMessage = message?.trim()
+  if (!uid || !cleanMessage || cleanMessage.length < 10 || cleanMessage.length > 2000) {
+    throw new Error('Please enter a concern with at least 10 characters.')
+  }
+  await addDoc(collection(db, 'accountConcerns'), {
+    uid,
+    name: name || 'Student',
+    email: email || '',
+    studentId: studentId || '',
+    message: cleanMessage,
+    status: 'open',
+    createdAt: serverTimestamp(),
+  })
+}
+
+export const subscribeToAccountConcerns = (callback, onError) => {
+  const concernsQuery = query(collection(db, 'accountConcerns'), orderBy('createdAt', 'desc'))
+  return onSnapshot(concernsQuery, (snap) => {
+    callback(snap.docs.map(d => ({ id: d.id, ...d.data() })))
+  }, onError)
+}
+
+export const resolveAccountConcern = async (concernId) => {
+  if (!concernId) throw new Error('A concern ID is required.')
+  await updateDoc(doc(db, 'accountConcerns', concernId), {
+    status: 'resolved',
+    resolvedAt: serverTimestamp(),
   })
 }
 

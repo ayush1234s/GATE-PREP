@@ -8,6 +8,7 @@ import AdminProtectedRoute    from '@/components/common/AdminProtectedRoute'
 import LoadingSpinner         from '@/components/common/LoadingSpinner'
 import AppLayout              from '@/layouts/AppLayout'
 import AdminLayout            from '@/layouts/AdminLayout'
+import MaintenanceGate        from '@/components/common/MaintenanceGate'
 
 // ─── Lazy-loaded pages ────────────────────────────────────────────────────────
 // Auth pages (no layout)
@@ -30,6 +31,8 @@ const AdminDashboard      = lazy(() => import('@/pages/admin/AdminDashboard'))
 const AdminUsers          = lazy(() => import('@/pages/admin/AdminUsers'))
 const AdminCurriculum     = lazy(() => import('@/pages/admin/AdminCurriculum'))
 const AdminNotifications  = lazy(() => import('@/pages/admin/AdminNotifications'))
+const AdminServerStatus   = lazy(() => import('@/pages/admin/AdminServerStatus'))
+const AdminAccountConcerns = lazy(() => import('@/pages/admin/AdminAccountConcerns'))
 
 const PageLoader = () => <LoadingSpinner fullScreen label="Loading page…" />
 
@@ -54,7 +57,8 @@ const AdminPage = ({ children }) => (
 const AppRouter = () => (
   <BrowserRouter>
     <Suspense fallback={<PageLoader />}>
-      <Routes>
+      <MaintenanceGate>
+       <Routes>
         {/* ── Public / auth routes ── */}
         <Route path="/login"           element={<Login />} />
         <Route path="/signup"          element={<Signup />} />
@@ -66,6 +70,8 @@ const AppRouter = () => (
         <Route path="/admin/users"          element={<AdminPage><AdminUsers /></AdminPage>} />
         <Route path="/admin/curriculum"     element={<AdminPage><AdminCurriculum /></AdminPage>} />
         <Route path="/admin/notifications"  element={<AdminPage><AdminNotifications /></AdminPage>} />
+        <Route path="/admin/server"         element={<AdminPage><AdminServerStatus /></AdminPage>} />
+        <Route path="/admin/concerns"       element={<AdminPage><AdminAccountConcerns /></AdminPage>} />
         <Route path="/admin"                element={<Navigate to="/admin/dashboard" replace />} />
 
         {/* ── Student protected routes ── */}
@@ -80,7 +86,8 @@ const AppRouter = () => (
         {/* ── Catch-all ── */}
         <Route path="/"  element={<Navigate to="/dashboard" replace />} />
         <Route path="*"  element={<Navigate to="/dashboard" replace />} />
-      </Routes>
+       </Routes>
+      </MaintenanceGate>
     </Suspense>
   </BrowserRouter>
 )

@@ -5,7 +5,10 @@
 
 import { createContext, useContext, useEffect, useState } from 'react'
 import { subscribeToAuthChanges, logOut } from '@/firebase/auth'
-import { subscribeToUserProfile, purgeDeletedAccount, generateStudentId } from '@/firebase/firestore'
+import {
+  subscribeToUserProfile, purgeDeletedAccount, generateStudentId, createUserProfile,
+} from '@/firebase/firestore'
+import { getTimestampMillis, isAccountDisabled } from '@/utils/accountStatus'
 import AccountRecoveryModal from '@/components/common/AccountRecoveryModal'
 import DisabledAccountModal from '@/components/common/DisabledAccountModal'
 import toast from 'react-hot-toast'
@@ -93,8 +96,8 @@ export const AuthProvider = ({ children }) => {
               return
             }
 
-            // Case 2: Account is Disabled by Admin
-            if (profile.disabled) {
+            // Case 2: Account is currently Disabled by Admin
+            if (isAccountDisabled(profile)) {
               console.log('[Auth] User account disabled by Admin:', profile.email)
               setDisabledModal({
                 isOpen: true,
@@ -102,14 +105,17 @@ export const AuthProvider = ({ children }) => {
                   name: profile.name || firebaseUser.displayName,
                   email: profile.email || firebaseUser.email,
                   studentId: profile.studentId || '—',
+                  uid: firebaseUser.uid,
+                  disabledUntil: getTimestampMillis(profile.disabledUntil),
+                  disabledReason: profile.disabledReason || '',
                 }
               })
-              await logOut()
-              setCurrentUser(null)
-              setUserProfile(null)
+              setUserProfile(profile)
               setLoading(false)
               return
             }
+
+            setDisabledModal({ isOpen: false, userDetails: null })
 
             // Case 3: 7-day deletion grace period expired
             if (profile.deletionPending && profile.deletionDueDate) {
@@ -126,7 +132,7 @@ export const AuthProvider = ({ children }) => {
               }
             }
 
-            setUserProfile(profile)
+            setUserProfile(profile.disabled ? { ...profile, disabled: false } : profile)
             setLoading(false)
           },
           (err) => {
@@ -152,6 +158,27 @@ export const AuthProvider = ({ children }) => {
     }
   }, [])
 
+  useEffect(() => {
+    if (!userProfile?.disabled) return undefined
+
+    const disabledUntil = getTimestampMillis(userProfile.disabledUntil)
+    if (disabledUntil === null || disabledUntil <= Date.now()) return undefined
+
+    let timer
+    const activateWhenDue = () => {
+      const remaining = disabledUntil - Date.now()
+      if (remaining <= 0) {
+        setUserProfile(profile => profile ? { ...profile, disabled: false } : profile)
+        setDisabledModal({ isOpen: false, userDetails: null })
+        return
+      }
+      timer = window.setTimeout(activateWhenDue, Math.min(remaining, 2147480000))
+    }
+
+    activateWhenDue()
+    return () => window.clearTimeout(timer)
+  }, [userProfile?.disabled, userProfile?.disabledUntil])
+
   /**
    * Refresh userProfile from Firestore
    */
@@ -173,7 +200,8 @@ export const AuthProvider = ({ children }) => {
     triggerDisabledModal,
     logout: handleLogout,
     // Convenience getters
-    isAuthenticated: !!currentUser && !!userProfile && !userProfile.disabled,
+    isAuthenticated: !!currentUser && !!userProfile && !isAccountDisabled(userProfile),
+    isAccountDisabled: isAccountDisabled(userProfile),
     displayName: currentUser?.displayName || userProfile?.name || 'Student',
     email: currentUser?.email || '',
     photoURL: currentUser?.photoURL || userProfile?.photoURL || null,
@@ -187,7 +215,6 @@ export const AuthProvider = ({ children }) => {
       <AccountRecoveryModal />
       <DisabledAccountModal
         isOpen={disabledModal.isOpen}
-        onClose={() => setDisabledModal({ isOpen: false, userDetails: null })}
         userDetails={disabledModal.userDetails}
       />
     </AuthContext.Provider>

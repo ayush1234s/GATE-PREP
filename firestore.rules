@@ -1,0 +1,69 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null
+        && (request.auth.token.email == 'admin@gateprep.com'
+          || request.auth.token.admin == true);
+    }
+
+    function isAccountActive() {
+      return request.auth != null
+        && (!exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.disabled != true
+          || (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.disabledUntil is timestamp
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.disabledUntil <= request.time));
+    }
+
+    match /systemSettings/serverStatus {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /users/{uid} {
+      allow read: if request.auth != null
+        && (isAdmin() || isAccountActive() || request.auth.uid == uid);
+      allow create: if isAdmin()
+        || (request.auth != null && request.auth.uid == uid
+          && request.resource.data.disabled != true
+          && request.resource.data.role != 'admin');
+      allow update: if isAdmin()
+        || (request.auth != null && request.auth.uid == uid && isAccountActive()
+          && !request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['disabled', 'disabledUntil', 'disabledReason', 'role']));
+      allow delete: if isAdmin()
+        || (request.auth != null && request.auth.uid == uid && isAccountActive());
+
+      match /{subcollection}/{document=**} {
+        allow read, write: if isAdmin() || isAccountActive();
+      }
+    }
+
+    match /accountConcerns/{concernId} {
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasAll([
+          'uid', 'name', 'email', 'studentId', 'message', 'status', 'createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'uid', 'name', 'email', 'studentId', 'message', 'status', 'createdAt'
+        ])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.name is string
+        && request.resource.data.email is string
+        && request.resource.data.studentId is string
+        && request.resource.data.message is string
+        && request.resource.data.message.size() >= 10
+        && request.resource.data.message.size() <= 2000
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt == request.time;
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /{collection}/{document=**} {
+      allow read, write: if (isAdmin() || isAccountActive())
+        && collection != 'users'
+        && collection != 'accountConcerns'
+        && request.path != /databases/$(database)/documents/systemSettings/serverStatus;
+    }
+  }
+}
